@@ -42,6 +42,12 @@ def test_reviewed_inventory_covers_all_nonworkload_terraform_resources() -> None
                     }:
                         assert block["count"] == "${length(local.web_images) == 0 ? 0 : 1}"
                         continue
+                    if address in {
+                        "azurerm_storage_container.apim_evidence",
+                        "azurerm_role_assignment.apim_evidence_writer",
+                    }:
+                        assert block["count"] == "${var.apim_evidence_storage_enabled ? 1 : 0}"
+                        continue
                     if address == "azurerm_container_app_custom_domain.web":
                         assert block["for_each"] == "${local.web_hostnames}"
                         continue

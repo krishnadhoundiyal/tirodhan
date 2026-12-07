@@ -271,6 +271,7 @@ def capture_plan_artifact(
 
 def apim_plan_summary(plan: dict[str, Any], terraform: dict[str, Any]) -> dict[str, Any]:
     """Project reviewed APIM changes without printing policy XML or Terraform state."""
+    from tirodhan.deployment.apim_evidence_storage import TARGETS
     from tirodhan.deployment.apim_lifecycle import gateway_name, gateway_target
 
     pilot, _, _ = gateway_target(terraform)
@@ -288,7 +289,16 @@ def apim_plan_summary(plan: dict[str, Any], terraform: dict[str, Any]) -> dict[s
             if row["actions"] != ["no-op"]
         },
     }
-    if session is not None:
+    if terraform.get("apim_evidence_storage_enabled") is True and all(
+        change["address"] in TARGETS for change in summary["managed_changes"]
+    ):
+        summary["evidence_storage"] = {
+            "container": "apim-evidence",
+            "access": "private",
+            "retention_days": terraform["logs_delete_after_days"],
+            "writer": "gateway system-assigned managed identity",
+        }
+    elif session is not None:
         web_session: dict[str, Any] = {
             "policy_sha256": session["web_policy_sha256"],
             "browser_origins": session["browser_origins"],

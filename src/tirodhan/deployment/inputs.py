@@ -19,6 +19,7 @@ def main() -> None:
         "apim_publisher_email",
         "apim_pilot_enabled",
         "apim_session_reconcile",
+        "apim_evidence_storage_enabled",
         "apim_web_policy_fragments",
         "apim_web_session",
         "resource_group_name",
@@ -49,6 +50,8 @@ def main() -> None:
         raise RuntimeError("apim_pilot_enabled must be a JSON boolean")
     if type(values.get("apim_session_reconcile", False)) is not bool:
         raise RuntimeError("apim_session_reconcile must be a JSON boolean")
+    if type(values.get("apim_evidence_storage_enabled", False)) is not bool:
+        raise RuntimeError("apim_evidence_storage_enabled must be a JSON boolean")
     if type(values.get("nonprod_web_custom_domains", False)) is not bool:
         raise RuntimeError("nonprod_web_custom_domains must be a JSON boolean")
     if values.get("apim_web_session") is not None and not isinstance(

@@ -23,6 +23,24 @@ resource "azurerm_storage_container" "private" {
   storage_account_id    = azurerm_storage_account.application.id
   container_access_type = "private"
 }
+
+resource "azurerm_storage_container" "apim_evidence" {
+  count                 = var.apim_evidence_storage_enabled ? 1 : 0
+  name                  = "apim-evidence"
+  storage_account_id    = azurerm_storage_account.application.id
+  container_access_type = "private"
+}
+
+resource "azurerm_role_assignment" "apim_evidence_writer" {
+  count                = var.apim_evidence_storage_enabled ? 1 : 0
+  scope                = "${azurerm_storage_account.application.id}/blobServices/default/containers/apim-evidence"
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = data.azurerm_api_management.web_session_gateway[0].identity[0].principal_id
+  principal_type       = "ServicePrincipal"
+
+  depends_on = [azurerm_storage_container.apim_evidence]
+}
+
 resource "azurerm_storage_management_policy" "lifecycle" {
   storage_account_id = azurerm_storage_account.application.id
   rule {
@@ -43,7 +61,7 @@ resource "azurerm_storage_management_policy" "lifecycle" {
     name    = "logs"
     enabled = true
     filters {
-      prefix_match = ["app-logs/"]
+      prefix_match = var.apim_evidence_storage_enabled ? ["app-logs/", "apim-evidence/"] : ["app-logs/"]
       blob_types   = ["blockBlob"]
     }
     actions {

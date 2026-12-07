@@ -34,6 +34,17 @@ variable "apim_session_reconcile" {
     error_message = "An APIM session reconciliation requires the reviewed session configuration."
   }
 }
+
+variable "apim_evidence_storage_enabled" {
+  description = "Provision the private evidence sink for the existing NONPROD gateway."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.apim_evidence_storage_enabled || (var.apim_web_session != null && var.deployment_stage == 4 && !var.apim_pilot_enabled)
+    error_message = "APIM evidence storage requires the original stage-four browser gateway."
+  }
+}
 variable "apim_web_session" {
   description = "Reviewed configuration for the existing NONPROD APIM gateway. Supplied only by its configuration release."
   type = object({

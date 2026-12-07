@@ -17,6 +17,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+from tirodhan.deployment import apim_evidence_storage
 from tirodhan.deployment.check_destroy_plan import (
     APIM_WEB_POLICY_FRAGMENT_NAMES,
     apim_child_state_ids,
@@ -188,6 +189,14 @@ def apim_prerequisite_failure(exc: AdmissionDenied) -> str | None:
 def validate_dispatch(terraform: dict[str, Any], operation: str | None) -> None:
     session = terraform.get("apim_web_session")
     reconcile = terraform.get("apim_session_reconcile") is True
+    if operation == apim_evidence_storage.OPERATION:
+        if (
+            terraform.get("apim_evidence_storage_enabled") is True
+            and isinstance(session, dict)
+            and terraform.get("apim_pilot_enabled") is not True
+        ):
+            return
+        raise AdmissionDenied("APIM_DISPATCH_CONFIGURATION_MISMATCH")
     if operation == "create" and session is None and not reconcile:
         return
     if (
@@ -336,6 +345,32 @@ def check_baseline(checks: Checks) -> bool:
         "apim_publisher_email"
     ):
         return False
+    if os.environ.get("TIRODHAN_APIM_OPERATION") == apim_evidence_storage.OPERATION:
+        with _apim_arm_reader(checks.io) as arm:
+            state = _read_apim("BASELINE_STATE", partial(checks.backend, arm=arm))
+            deployed_inputs(state)
+            principal = tracked_gateway_principal(state)
+            gateway = gateway_id(checks.io)
+            active = _read_apim("BASELINE_GATEWAY", partial(arm, gateway, API_VERSION)) or {}
+            identity = active.get("identity") or {}
+            storage = state.resources.get(apim_evidence_storage.STORAGE)
+            return bool(
+                storage
+                and state.resources.get(apim_evidence_storage.RETENTION)
+                and state.resources.get(ADDRESS, "").casefold() == gateway.casefold()
+                and active_consumption_gateway(active, gateway)
+                and principal
+                and identity.get("type") == "SystemAssigned"
+                and str(identity.get("principalId", "")).casefold() == principal.casefold()
+                and checks.permits(
+                    storage,
+                    {
+                        "Microsoft.Storage/storageAccounts/blobServices/containers/write",
+                        "Microsoft.Storage/storageAccounts/managementPolicies/write",
+                        "Microsoft.Authorization/roleAssignments/write",
+                    },
+                )
+            )
     pilot, address, _ = gateway_target(checks.tf)
     session = checks.tf.get("apim_web_session")
     if session is not None:
@@ -712,8 +747,6 @@ def validate_apim_plan(
     changes = [row for row in managed if row["change"]["actions"] != ["no-op"]]
     if any(variables.get(name) != value for name, value in (terraform | inputs).items()):
         raise ApimPlanBlocked("APIM_PLAN_INPUT_MISMATCH")
-    if plan.get("complete") is not True or plan.get("errored") is not False:
-        raise ApimPlanBlocked("APIM_PLAN_INCOMPLETE")
     drift = plan.get("resource_drift", [])
     if not isinstance(drift, list) or any(
         not isinstance(row, dict) or not expected_provider_refresh(row, state) for row in drift
@@ -721,8 +754,21 @@ def validate_apim_plan(
         raise ApimPlanBlocked("APIM_PLAN_RESOURCE_DRIFT")
     if populated_key_paths(plan):
         raise ApimPlanBlocked("APIM_PLAN_SECRET_HYGIENE_FAILED")
+    storage_only = terraform.get("apim_evidence_storage_enabled") is True and all(
+        row["address"] in apim_evidence_storage.TARGETS for row in changes
+    )
+    storage_dispatch = os.environ.get("TIRODHAN_APIM_OPERATION")
     if (
-        plan.get("applyable") is not True
+        storage_dispatch == apim_evidence_storage.OPERATION
+        and not storage_only
+        or storage_only
+        and storage_dispatch not in (None, apim_evidence_storage.OPERATION)
+    ):
+        raise ApimPlanBlocked("APIM_EVIDENCE_PLAN_SCOPE_MISMATCH")
+    if plan.get("errored") is not False or (not storage_only and plan.get("complete") is not True):
+        raise ApimPlanBlocked("APIM_PLAN_INCOMPLETE")
+    if (
+        (plan.get("applyable") is not True and (not storage_only or changes))
         or plan.get("deferred_changes")
         or plan.get("action_invocations")
         or any(
@@ -731,6 +777,14 @@ def validate_apim_plan(
         )
     ):
         raise ApimPlanBlocked("APIM_PLAN_NOT_ADDITIVE")
+    if storage_only:
+        principal = tracked_gateway_principal(state)
+        if principal is None or terraform.get("apim_pilot_enabled") is True:
+            raise ApimPlanBlocked("APIM_EVIDENCE_GATEWAY_IDENTITY_UNVERIFIED")
+        apim_evidence_storage.validate(
+            plan, state.resources, principal, terraform["logs_delete_after_days"]
+        )
+        return
     outputs = plan.get("output_changes", {})
     if terraform.get("apim_web_session") is not None:
         validate_session_changes(managed, outputs, state, terraform)
@@ -895,6 +949,8 @@ def plan_gateway(path: Path) -> None:
     # workloads could otherwise plan repairs the owner excluded from this release.
     if pilot:
         arguments.append("-refresh=false")
+    if os.environ.get("TIRODHAN_APIM_OPERATION") == apim_evidence_storage.OPERATION:
+        arguments.extend(f"-target={address}" for address in apim_evidence_storage.TARGETS)
     revalidate_database(grant)
     try:
         subprocess.run(
@@ -942,7 +998,9 @@ def plan_gateway(path: Path) -> None:
         raise
     except (KeyError, TypeError, ValueError):
         raise ApimPlanBlocked("APIM_SAVED_PLAN_FORMAT_INVALID") from None
-    if checks.tf.get("apim_web_session") is not None:
+    if os.environ.get("TIRODHAN_APIM_OPERATION") == apim_evidence_storage.OPERATION:
+        print("APIM_PLAN_VERIFIED: private evidence storage, retention and gateway writer")
+    elif checks.tf.get("apim_web_session") is not None:
         print("APIM_PLAN_VERIFIED: web session configuration of existing Consumption gateway")
     else:
         print("APIM_PLAN_VERIFIED: one Consumption gateway create")
@@ -984,6 +1042,59 @@ def verify_gateway(io: Observations, before: BackendState) -> None:
         or live.get("properties", {}).get("provisioningState") != "Succeeded"
     ):
         raise AdmissionDenied("APIM_POSTCONDITIONS_FAILED")
+
+
+def verify_evidence_storage(io: Observations, before: BackendState) -> None:
+    storage = before.resources[apim_evidence_storage.STORAGE]
+    container_id = storage + "/blobServices/default/containers/apim-evidence"
+    principal = tracked_gateway_principal(before)
+    with _apim_arm_reader(io) as arm:
+        after = _read_apim("POSTCONDITION_STATE", partial(io.backend, arm=arm))
+        container = _read_apim("EVIDENCE_CONTAINER", partial(arm, container_id, "2023-05-01"))
+        retention = (
+            _read_apim(
+                "EVIDENCE_RETENTION",
+                partial(arm, storage + "/managementPolicies/default", "2023-05-01"),
+            )
+            or {}
+        )
+        role_id = after.resources.get(apim_evidence_storage.WRITER, "")
+        if not role_id.casefold().startswith(
+            container_id.casefold() + "/providers/microsoft.authorization/roleassignments/"
+        ):
+            raise ApimPlanBlocked("APIM_EVIDENCE_WRITER_UNVERIFIED")
+        role = _read_apim("EVIDENCE_WRITER", partial(arm, role_id, "2022-04-01")) or {}
+    rules = retention.get("properties", {}).get("policy", {}).get("rules", [])
+    expected = before.resources | {
+        apim_evidence_storage.CONTAINER: container_id,
+        apim_evidence_storage.WRITER: role_id,
+    }
+    if (
+        after.kind != "INITIALIZED"
+        or {address: value.casefold() for address, value in after.resources.items()}
+        != {address: value.casefold() for address, value in expected.items()}
+        or not container
+        or str(container.get("id", "")).casefold() != container_id.casefold()
+        or container.get("properties", {}).get("publicAccess") not in (None, "None")
+        or not principal
+        or str(role.get("properties", {}).get("principalId", "")).casefold() != principal.casefold()
+        or not str(role.get("properties", {}).get("roleDefinitionId", ""))
+        .casefold()
+        .endswith("/" + apim_evidence_storage.WRITER_ROLE_ID)
+        or not any(
+            rule.get("name") == "logs"
+            and rule.get("enabled") is True
+            and set(rule.get("definition", {}).get("filters", {}).get("prefixMatch", ()))
+            == {"app-logs/", "apim-evidence/"}
+            and rule["definition"]["actions"]["baseBlob"]["delete"][
+                "daysAfterModificationGreaterThan"
+            ]
+            == io.tf["logs_delete_after_days"]
+            for rule in rules
+        )
+    ):
+        raise ApimPlanBlocked("APIM_EVIDENCE_POSTCONDITIONS_FAILED")
+    print("APIM_EVIDENCE_STORAGE_VERIFIED")
 
 
 def verify_sessions(io: Observations, before: BackendState) -> None:
