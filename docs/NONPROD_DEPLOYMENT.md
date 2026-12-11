@@ -10,6 +10,19 @@ Before provisioning, use the [release contract and identity-specific prerequisit
 The vault is bootstrap-owned rather than created/destroyed by the application stack.
 No integration merge authorizes Azure provisioning, recovery, RBAC or state mutation.
 
+### APIM evidence storage
+
+For the existing stage-four browser gateway, set `apim_evidence_storage_enabled` to
+`true` in the reviewed NONPROD inputs and select `evidence-storage` in the
+`nonprod-apim.yml` dispatch. Use the existing signed APIM plan and apply sequence.
+The storage release creates the private `apim-evidence` container, grants the
+gateway's system-assigned identity Storage Blob Data Contributor at that container,
+and adds its prefix to the existing logs retention rule. The plan preserves the
+current retention windows and rejects changes outside those three resources.
+The apply reads back the container, gateway grant and retention rule from Azure.
+An IAM administrator can add Storage Blob Data Reader for the investigation login
+once the container exists. Deploy the APIM writer separately after those checks.
+
 
 NONPROD destroy now completes and verifies the exact approved ACA environment DELETE through
 an independent ARM recovery client before terminal Terraform reconciliation. A polling exception

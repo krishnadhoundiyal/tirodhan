@@ -885,7 +885,7 @@ def test_gateway_workflow_and_signing_are_isolated():
     workflow = yaml.safe_load(Path(".github/workflows/nonprod-apim.yml").read_text())
     assert set(workflow[True]) == {"workflow_dispatch"}
     dispatch = workflow[True]["workflow_dispatch"]["inputs"]["operation"]
-    assert dispatch["options"] == ["create", "configure", "reconcile"]
+    assert dispatch["options"] == ["create", "configure", "reconcile", "evidence-storage"]
     assert dispatch["default"] == "create"
     assert workflow["env"]["TIRODHAN_APIM_OPERATION"] == "${{ inputs.operation }}"
     assert workflow["concurrency"] == {"group": "nonprod-release", "cancel-in-progress": False}

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Create, configure, or reconcile the NONPROD gateway
+        description: Create, configure, or reconcile the gateway, or provision its evidence storage
         type: choice
         required: true
         default: create
@@ -11,6 +11,7 @@ on:
           - create
           - configure
           - reconcile
+          - evidence-storage
       authorization_id:
         description: Explicit signed APIM release session ID
         required: true

@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from tirodhan.deployment.apim_evidence_storage import OPERATION as APIM_EVIDENCE_OPERATION
 from tirodhan.deployment.apim_lifecycle import API_VERSION as APIM_API_VERSION
 from tirodhan.deployment.apim_lifecycle import (
     APIM_APPLY_TIMEOUT_SECONDS,
@@ -19,6 +21,7 @@ from tirodhan.deployment.apim_lifecycle import (
     gateway_target,
     plan_gateway,
     read_session_state,
+    verify_evidence_storage,
     verify_gateway,
     verify_sessions,
 )
@@ -194,7 +197,10 @@ def apply(operation: str, plan: Path) -> None:
     # Fail closed on stale authorization before entering compensation handling:
     # rejected admission must never be mistaken for a failed Terraform apply.
     revalidate_database(grant)
-    apply_timeout = APIM_APPLY_TIMEOUT_SECONDS if apim_before is not None else 1800
+    evidence_storage = os.environ.get("TIRODHAN_APIM_OPERATION") == APIM_EVIDENCE_OPERATION
+    apply_timeout = (
+        APIM_APPLY_TIMEOUT_SECONDS if apim_before is not None and not evidence_storage else 1800
+    )
     if operation == "web-apply" and io.tf.get("nonprod_web_custom_domains"):
         apply_timeout = 3600
     try:
@@ -238,7 +244,9 @@ def apply(operation: str, plan: Path) -> None:
         if operation == "migration-apply" and not checks.check_migration_job():
             raise AdmissionDenied("MIGRATION_JOB_POSTCONDITIONS_FAILED")
         if apim_before is not None:
-            if io.tf.get("apim_web_session") is None:
+            if evidence_storage:
+                verify_evidence_storage(io, apim_before)
+            elif io.tf.get("apim_web_session") is None:
                 verify_gateway(io, apim_before)
             else:
                 verify_sessions(io, apim_before)
