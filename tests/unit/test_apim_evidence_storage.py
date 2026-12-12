@@ -1,5 +1,7 @@
 from copy import deepcopy
+from pathlib import Path
 
+import hcl2
 import pytest
 
 from tirodhan.deployment import apim_evidence_storage as storage
@@ -11,6 +13,27 @@ ACCOUNT = (
 )
 CONTAINER_ID = ACCOUNT + "/blobServices/default/containers/apim-evidence"
 PRINCIPAL = "15486230-092b-4d9f-a01d-fedbcb055aec"
+
+
+def test_writer_resolves_gateway_from_read_only_data_source():
+    with Path("infra/terraform/nonprod/storage.tf").open() as source:
+        storage_config = hcl2.load(source)
+    (gateway,) = (
+        item["azurerm_api_management"]["apim_evidence_gateway"]
+        for item in storage_config["data"]
+        if "azurerm_api_management" in item
+    )
+    assert gateway["name"] == "${local.prefix}-apim"
+    assert gateway["resource_group_name"] == "${data.azurerm_resource_group.nonprod.name}"
+    assert "depends_on" not in gateway
+    (writer,) = (
+        item["azurerm_role_assignment"]["apim_evidence_writer"]
+        for item in storage_config["resource"]
+        if "azurerm_role_assignment" in item
+    )
+    assert writer["principal_id"] == (
+        "${data.azurerm_api_management.apim_evidence_gateway[0].identity[0].principal_id}"
+    )
 
 
 def storage_plan():

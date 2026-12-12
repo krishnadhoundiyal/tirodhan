@@ -16,7 +16,7 @@
     "rbac.tf": "fe0a32ca325184c58e195703f381af5d701ed1f5c58d411f12eb4753bbb37b4b",
     "resource_group.tf": "049a57dbe50d8c36826a9d917aad06dd4c42f20606ad215a1cbc41c92496991d",
     "service_bus.tf": "39a98f93bcf9ca7099f73e19355328d1f9b336cc44ee0099d37295a08d609c4a",
-    "storage.tf": "10227e5052872a3e18bcfef71b53da89ab1caf53cb743d519681d2a15d4b2109",
+    "storage.tf": "de78e63e3e6503cfa98b6f9185a0b95022174100c0a7e97f8de8b153c4c86f37",
     "variables.tf": "f1862db66eeabaac929a38cef4cc909bda9dff6f55b86f78c046cd2dedfc715d",
     "versions.tf": "9170ce69e8f34ec24a8b6d7d8e1e24c74550cf318de66838b4abeb265416bda3",
     "web_container_apps.tf": "37756897eb388e2ae9df9a3411e7f8de2e7f844c011fe9eaad1fa25a35f3128f"
