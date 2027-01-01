@@ -31,11 +31,20 @@ resource "azurerm_storage_container" "apim_evidence" {
   container_access_type = "private"
 }
 
+data "azurerm_api_management" "apim_evidence_gateway" {
+  count = var.apim_evidence_storage_enabled ? 1 : 0
+
+  # Evidence storage uses the existing gateway. Keep the managed gateway out
+  # of the targeted plan's dependency graph.
+  name                = "${local.prefix}-apim"
+  resource_group_name = data.azurerm_resource_group.nonprod.name
+}
+
 resource "azurerm_role_assignment" "apim_evidence_writer" {
   count                = var.apim_evidence_storage_enabled ? 1 : 0
   scope                = "${azurerm_storage_account.application.id}/blobServices/default/containers/apim-evidence"
   role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = data.azurerm_api_management.web_session_gateway[0].identity[0].principal_id
+  principal_id         = data.azurerm_api_management.apim_evidence_gateway[0].identity[0].principal_id
   principal_type       = "ServicePrincipal"
 
   depends_on = [azurerm_storage_container.apim_evidence]
